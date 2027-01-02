@@ -4,6 +4,7 @@ namespace App\Commands;
 
 use App\Exceptions\InvalidYearException;
 
+use Illuminate\Http\Client\RequestException;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Storage;
 
@@ -52,8 +53,22 @@ class UpdateHolidaysList extends Command
      */
     public function handle()
     {
-        foreach ([ date('Y'), (date('Y') + 1) ] as $year) {
-            $response = Http::retry(times: 3, sleepMilliseconds: 5 * 1000)->get( env('HOLIDAYS_LIST_API_URL') . "/{$year}" );
+        $currentYear = (int) date('Y');
+
+        foreach ([ $currentYear, $currentYear + 1 ] as $year) {
+            $response = Http::retry(
+                times: 3,
+                sleepMilliseconds: 5 * 1000,
+                when: fn ($exception) => !($exception instanceof RequestException && $exception->response->status() === 404),
+                throw: false
+            )->get( env('HOLIDAYS_LIST_API_URL') . "/{$year}" );
+
+            // The API publishes each year's list in advance, but not necessarily a full year ahead.
+            if ($year > $currentYear && $response->status() === 404) {
+                $this->warn("The list of holidays for {$year} isn't available yet, skipping it.");
+
+                continue;
+            }
 
             if (!$response->successful()) {
                 $this->error("Something went wrong: " . $response->status() . " - " . $response->body());
